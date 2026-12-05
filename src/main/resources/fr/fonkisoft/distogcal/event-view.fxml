@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<?import javafx.geometry.Insets?>
+<?import javafx.scene.control.*?>
+<?import javafx.scene.layout.*?>
+<?import javafx.scene.text.Font?>
+
+<BorderPane xmlns:fx="http://javafx.com/fxml" fx:controller="fr.fonkisoft.distogcal.ui.EventController">
+    <padding>
+        <Insets top="10" right="10" bottom="10" left="10"/>
+    </padding>
+
+    <top>
+        <VBox spacing="8">
+            <HBox spacing="10" alignment="CENTER_LEFT">
+                <Label text="DistoGCal" style="-fx-font-size: 20px; -fx-font-weight: bold;"/>
+                <Label fx:id="statusLabel" text="Not connected" style="-fx-text-fill: gray;"/>
+                <HBox HBox.hgrow="ALWAYS"/>
+                <Button fx:id="syncButton" text="Sync Selected" onAction="#onSync" disable="true"/>
+                <Button fx:id="refreshButton" text="Refresh" onAction="#onRefresh" disable="true"/>
+                <Button fx:id="logoutButton" text="Logout" onAction="#onLogout" visible="false"/>
+                <Button fx:id="calendarButton" text="Choose Calendar" onAction="#onChooseCalendar" visible="false"/>
+            </HBox>
+            <Label fx:id="calendarLabel" text="" style="-fx-text-fill: gray; -fx-font-size: 12px;"/>
+        </VBox>
+    </top>
+
+    <center>
+        <ScrollPane fitToWidth="true">
+            <VBox fx:id="eventsContainer" spacing="10"/>
+        </ScrollPane>
+    </center>
+
+    <bottom>
+        <Label fx:id="infoLabel" text="Welcome! Please connect your Google account to get started."
+               style="-fx-text-fill: gray; -fx-font-size: 12px;"
+               wrapText="true"/>
+    </bottom>
+</BorderPane>
