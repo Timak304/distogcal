@@ -65,8 +65,7 @@ public class DistoGCalApp extends Application {
             Authent authent = ConfigManager.get().getAuthent();
             eventMatcher = new EventMatcher();
             oauthManager = new OAuthManager();
-            calendarManager = new CalendarManager(oauthManager);
-            
+
             if (authent.getClientId() == null) {
                 String[] credentials = showCredentialDialog(primaryStage);
                 if (credentials == null) {
@@ -79,9 +78,8 @@ public class DistoGCalApp extends Application {
                 }
             }
     
-            if (authent.getAccessToken() == null) {
-                oauthManager.performAuth();
-            }
+            // Loads the stored credential, or runs the interactive authentication if none is stored
+            calendarManager = new CalendarManager(oauthManager);
             if (authent.getCalendarId() == null) {
                 chooseCalendar();
             }
@@ -238,13 +236,6 @@ public class DistoGCalApp extends Application {
         alert.setHeaderText("An error occurred");
         alert.setContentText(message);
         alert.showAndWait();
-    }
-
-    @Override
-    public void stop() {
-        if (oauthManager != null) {
-            oauthManager.revoke();
-        }
     }
 
     public static void main(String[] args) {

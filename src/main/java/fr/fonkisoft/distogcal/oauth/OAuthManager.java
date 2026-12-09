@@ -1,29 +1,28 @@
 package fr.fonkisoft.distogcal.oauth;
 
-import java.awt.Desktop;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
-import java.net.URI;
-import java.security.GeneralSecurityException;
+import java.net.URLDecoder;
+import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 
+import com.google.api.client.auth.oauth2.AuthorizationCodeRequestUrl;
+import com.google.api.client.auth.oauth2.Credential;
+import com.google.api.client.auth.oauth2.CredentialRefreshListener;
+import com.google.api.client.auth.oauth2.TokenErrorResponse;
 import com.google.api.client.auth.oauth2.TokenResponse;
+import com.google.api.client.extensions.java6.auth.oauth2.AuthorizationCodeInstalledApp;
+import com.google.api.client.extensions.java6.auth.oauth2.VerificationCodeReceiver;
 import com.google.api.client.googleapis.auth.oauth2.GoogleAuthorizationCodeFlow;
-import com.google.api.client.googleapis.auth.oauth2.GoogleClientSecrets;
-import com.google.api.client.googleapis.auth.oauth2.GoogleRefreshTokenRequest;
-import com.google.api.client.googleapis.auth.oauth2.GoogleTokenResponse;
 import com.google.api.client.http.HttpTransport;
 import com.google.api.client.http.javanet.NetHttpTransport;
 import com.google.api.client.json.JsonFactory;
 import com.google.api.client.json.gson.GsonFactory;
-import com.google.api.client.util.store.MemoryDataStoreFactory;
 import com.google.api.services.calendar.CalendarScopes;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
@@ -32,207 +31,200 @@ import fr.fonkisoft.distogcal.config.Config.Authent;
 import fr.fonkisoft.distogcal.config.ConfigManager;
 
 /**
- * Manages Google OAuth 2.0 flow with a local HTTP callback server.
- * The flow:
- * 1. Start: opens browser for Google auth, starts local HTTP server
- * 2. Callback: receives authorization code from Google
- * 3. Exchange: exchanges code for access/refresh tokens
+ * Manages the Google OAuth 2.0 credential.
+ * <p>
+ * A single {@link Credential} is shared with the Calendar service: it refreshes the access token
+ * by itself (before expiration, and on HTTP 401) and keeps the refresh token. Each token change
+ * is persisted into the JSON config through a {@link CredentialRefreshListener}.
+ * <p>
+ * A full interactive authentication (browser + local callback server) only happens when there is
+ * no stored refresh token, or when Google rejects it (see {@link #reauthenticate()}).
  */
 public class OAuthManager {
 
-    private static final List<String> CALENDAR_SCOPES = Collections.singletonList(
-            CalendarScopes.CALENDAR);
+    private static final List<String> CALENDAR_SCOPES = Collections.singletonList(CalendarScopes.CALENDAR);
     private static final JsonFactory JSON_FACTORY = GsonFactory.getDefaultInstance();
+    private static final String USER_ID = "user";
 
-    private final HttpTransport transport;
-    private final MemoryDataStoreFactory dataStoreFactory;
-    private final ExecutorService executor;
+    private final HttpTransport transport = new NetHttpTransport();
 
     private GoogleAuthorizationCodeFlow flow;
-    private LocalServerReceiver receiver;
+    private Credential credential;
 
-    public OAuthManager() {
-        try {
-            this.transport = new NetHttpTransport();
-        } catch (Exception e) {
-            throw new RuntimeException("Failed to create HTTP transport", e);
+    /**
+     * Get the shared credential: loaded from the config if a refresh token is stored,
+     * otherwise obtained through the interactive authentication.
+     */
+    public synchronized Credential getCredential() throws IOException {
+        if (credential == null) {
+            String refreshToken = ConfigManager.get().getAuthent().getRefreshToken();
+            if (refreshToken == null || refreshToken.isEmpty()) {
+                reauthenticate();
+            }
+            else {
+                credential = loadStoredCredential();
+            }
         }
-        this.dataStoreFactory = new MemoryDataStoreFactory();
-        this.executor = Executors.newSingleThreadExecutor();
+        return credential;
     }
 
     /**
-     * Initialize the authorization flow with the provided credentials.
+     * Run the interactive authentication and replace the tokens of the shared credential.
+     * To call when Google rejects the stored refresh token (revoked, expired, invalid_grant).
      */
-    private void initFlow() throws IOException {
-        GoogleClientSecrets clientSecrets = new GoogleClientSecrets();
-        GoogleClientSecrets.Details details = new GoogleClientSecrets.Details();
-        details.setClientId(ConfigManager.get().getAuthent().getClientId());
-        details.setClientSecret(ConfigManager.get().getAuthent().getClientSecret());
-        clientSecrets.setWeb(details);
+    public synchronized Credential reauthenticate() throws IOException {
+        Credential fresh = new AuthorizationCodeInstalledApp(flow(), new LocalServerReceiver()) {
+            @Override
+            protected void onAuthorization(AuthorizationCodeRequestUrl authorizationUrl) throws IOException {
+                // Force Google to return a refresh_token even if the app was already authorized
+                authorizationUrl.set("prompt", "consent");
+                super.onAuthorization(authorizationUrl);
+            }
+        }.authorize(USER_ID);
 
-        flow = new GoogleAuthorizationCodeFlow.Builder(
-                transport, JSON_FACTORY, clientSecrets, CALENDAR_SCOPES)
-                .setAccessType("offline")
-                .setDataStoreFactory(dataStoreFactory)
-                .build();
+        if (credential == null) {
+            credential = fresh;
+        }
+        else {
+            // Keep the same instance: the Calendar service already uses it
+            credential.setAccessToken(fresh.getAccessToken())
+                    .setRefreshToken(fresh.getRefreshToken())
+                    .setExpirationTimeMilliseconds(fresh.getExpirationTimeMilliseconds());
+        }
+        persist(credential);
+        return credential;
     }
 
-    /**
-     * Start the OAuth flow: opens browser for auth, returns the authorization code.
-     */
-    private String startAuth() throws IOException, InterruptedException, ExecutionException {
-        receiver = new LocalServerReceiver();
-        receiver.start();
-        String redirectUri = receiver.getRedirectUri();
-
-        String authorizationUrl = flow.newAuthorizationUrl()
-                .setRedirectUri(redirectUri)
-                .build();
-
-        Desktop.getDesktop().browse(URI.create(authorizationUrl));
-
-        // Wait for the authorization code
-        CompletableFuture<String> future = new CompletableFuture<>();
-        receiver.setCallbackHandler(code -> future.complete(code));
-
-        return future.get();
+    private GoogleAuthorizationCodeFlow flow() {
+        if (flow == null) {
+            Authent auth = ConfigManager.get().getAuthent();
+            flow = new GoogleAuthorizationCodeFlow.Builder(
+                    transport, JSON_FACTORY, auth.getClientId(), auth.getClientSecret(), CALENDAR_SCOPES)
+                    .setAccessType("offline")
+                    .addRefreshListener(new PersistListener())
+                    .build();
+        }
+        return flow;
     }
 
-    /**
-     * Exchange the authorization code for tokens.
-     */
-    private GoogleTokenResponse exchangeCode(String code) throws IOException {
-        String redirectUri = receiver.getRedirectUri();
-        return flow.newTokenRequest(code).setRedirectUri(redirectUri).execute();
-    }
-
-    /**
-     * Refresh the access token using the refresh token.
-     * @throws GeneralSecurityException 
-     */
-    public void refreshToken() throws IOException {
+    /** Build the credential from the tokens saved in the config. */
+    private Credential loadStoredCredential() throws IOException {
         Authent auth = ConfigManager.get().getAuthent();
-        TokenResponse response = new GoogleRefreshTokenRequest(
-                    transport,
-                    JSON_FACTORY,
-                    auth.getClientId(),
-                    auth.getClientSecret(),
-                    auth.getRefreshToken()
-                )
-                .execute();
-        
-        auth.setAccessTokenExpiration(Instant.now().plusSeconds(response.getExpiresInSeconds()).toEpochMilli());
-        auth.setAccessToken(response.getAccessToken());
-        auth.setRefreshToken(response.getRefreshToken());
+        long remainingSeconds = Math.max(0, (auth.getAccessTokenExpiration() - Instant.now().toEpochMilli()) / 1000);
+        TokenResponse tokens = new TokenResponse()
+                .setAccessToken(auth.getAccessToken())
+                .setRefreshToken(auth.getRefreshToken())
+                .setExpiresInSeconds(remainingSeconds);
+        return flow().createAndStoreCredential(tokens, USER_ID);
+    }
+
+    private static void persist(Credential credential) {
+        Authent auth = ConfigManager.get().getAuthent();
+        auth.setAccessToken(credential.getAccessToken());
+        Long expiration = credential.getExpirationTimeMilliseconds();
+        auth.setAccessTokenExpiration(expiration != null ? expiration : 0L);
+        if (credential.getRefreshToken() != null) {
+            auth.setRefreshToken(credential.getRefreshToken());
+        }
         ConfigManager.save();
     }
 
-    /**
-     * Clean up resources.
-     */
-    public void revoke() {
-        if (receiver != null) {
-            receiver.stop();
+    private static class PersistListener implements CredentialRefreshListener {
+        @Override
+        public void onTokenResponse(Credential credential, TokenResponse tokenResponse) {
+            persist(credential);
         }
-        executor.shutdown();
+
+        @Override
+        public void onTokenErrorResponse(Credential credential, TokenErrorResponse tokenErrorResponse) {
+            // Nothing to persist: the caller decides to re-authenticate (see CalendarManager)
+        }
     }
 
     /**
-     * Local HTTP server that listens for the OAuth callback.
+     * Local HTTP server that receives the OAuth callback.
+     * Uses the first free port from 8080, with the redirect path /oauth2callback.
      */
-    private static class LocalServerReceiver {
+    private static class LocalServerReceiver implements VerificationCodeReceiver {
+        private static final String CALLBACK_PATH = "/oauth2callback";
+
+        private final CompletableFuture<String> codeFuture = new CompletableFuture<>();
         private HttpServer server;
         private String redirectUri;
-        private java.util.function.Consumer<String> callbackHandler;
 
-        public int start() throws IOException {
-            for (int p = 8080; p < 9000; p++) {
+        @Override
+        public String getRedirectUri() throws IOException {
+            for (int port = 8080; port < 9000; port++) {
                 try {
-                    server = HttpServer.create(
-                            new InetSocketAddress(p), 0);
-                    redirectUri = "http://localhost:" + p + "/oauth2callback";
-                    server.createContext("/oauth2callback", this::handleCallback);
-                    server.start();
-                    return p;
-                } catch (IOException e) {
-                    if (server != null) server.stop(0);
+                    server = HttpServer.create(new InetSocketAddress(port), 0);
                 }
+                catch (IOException e) {
+                    continue;
+                }
+                server.createContext(CALLBACK_PATH, this::handleCallback);
+                server.start();
+                redirectUri = "http://localhost:" + port + CALLBACK_PATH;
+                return redirectUri;
             }
             throw new IOException("Could not find available port for OAuth callback");
         }
 
-        private void handleCallback(HttpExchange exchange) {
+        @Override
+        public String waitForCode() throws IOException {
             try {
-                URI uri = exchange.getRequestURI();
-                String query = uri.getQuery();
-                if (query != null && callbackHandler != null) {
-                    // Parse the authorization code from query string
-                    String code = parseQueryParam(query, "code");
-                    if (code != null) {
-                        callbackHandler.accept(code);
-                    }
-                }
-                // Send a response to the browser
-                String response = "<html><body style=\"background:#333;color:#ddd;\"><div style=\"text-align:center;\"><h1>Authentication successful!</h1><p>You can close this window.</p></div></body></html>";
-                exchange.sendResponseHeaders(200, response.getBytes().length);
-                OutputStream os = exchange.getResponseBody();
-                os.write(response.getBytes());
-                os.close();
-            } catch (IOException e) {
-                // Ignore
+                return codeFuture.get();
+            }
+            catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new IOException("Interrupted while waiting for the authorization code", e);
+            }
+            catch (ExecutionException e) {
+                throw new IOException(e.getCause().getMessage(), e.getCause());
             }
         }
 
-        private String parseQueryParam(String query, String key) {
-            String[] pairs = query.split("&");
-            for (String pair : pairs) {
-                String[] parts = pair.split("=");
-                if (parts.length >= 2 && key.equals(parts[0])) {
-                    try {
-                        return java.net.URLDecoder.decode(parts[1], "UTF-8");
-                    } catch (Exception e) {
-                        return parts[1];
-                    }
+        @Override
+        public void stop() {
+            if (server != null) {
+                server.stop(0);
+                server = null;
+            }
+        }
+
+        private void handleCallback(HttpExchange exchange) throws IOException {
+            String query = exchange.getRequestURI().getRawQuery();
+            String code = parseQueryParam(query, "code");
+            String error = parseQueryParam(query, "error");
+
+            if (code != null) {
+                codeFuture.complete(code);
+            }
+            else if (error != null) {
+                codeFuture.completeExceptionally(new IOException("Authorization refused: " + error));
+            }
+
+            String title = code != null ? "Authentication successful!" : "Authentication failed";
+            String response = "<html><body style=\"background:#333;color:#ddd;\"><div style=\"text-align:center;\"><h1>"
+                    + title + "</h1><p>You can close this window.</p></div></body></html>";
+            byte[] body = response.getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().set("Content-Type", "text/html; charset=UTF-8");
+            exchange.sendResponseHeaders(200, body.length);
+            try (OutputStream os = exchange.getResponseBody()) {
+                os.write(body);
+            }
+        }
+
+        private static String parseQueryParam(String query, String key) {
+            if (query == null) {
+                return null;
+            }
+            for (String pair : query.split("&")) {
+                int eq = pair.indexOf('=');
+                if (eq > 0 && key.equals(pair.substring(0, eq))) {
+                    return URLDecoder.decode(pair.substring(eq + 1), StandardCharsets.UTF_8);
                 }
             }
             return null;
-        }
-
-        public String getRedirectUri() {
-            return redirectUri;
-        }
-
-        public void setCallbackHandler(java.util.function.Consumer<String> handler) {
-            this.callbackHandler = handler;
-        }
-
-        public void stop() {
-            if (server != null) server.stop(0);
-        }
-    }
-    
-    /**
-     * Perform the OAuth authentication flow and set up the app.
-     */
-    public void performAuth() {
-        try {
-            Authent authent = ConfigManager.get().getAuthent();
-            
-            // Initialize the OAuth flow
-            initFlow();
-    
-            // Start auth - opens browser
-            String code = startAuth();
-    
-            // Exchange code for tokens
-            GoogleTokenResponse tokenResponse = exchangeCode(code);
-            authent.setAccessToken(tokenResponse.getAccessToken());
-            authent.setRefreshToken(tokenResponse.getRefreshToken());
-            ConfigManager.save();
-        }
-        catch (IOException | InterruptedException | ExecutionException e) {
-            throw new RuntimeException("Authentification error", e);
         }
     }
 }

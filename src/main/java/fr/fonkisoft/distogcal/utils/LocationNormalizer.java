@@ -62,7 +62,6 @@ public class LocationNormalizer {
         // Remove words of 3 characters or less
         location = SHORT_WORDS.matcher(location).replaceAll("");
         location = location.replaceAll("[^a-z ]", "").replaceAll("\\s+", " ");
-        System.out.println(pLocation + " -> " + location);
         return location.trim();
     }
 

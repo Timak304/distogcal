@@ -19,7 +19,6 @@ import com.google.api.services.calendar.model.Event;
 import com.google.api.services.calendar.model.EventDateTime;
 import com.google.api.services.calendar.model.Events;
 
-import fr.fonkisoft.distogcal.config.ConfigManager;
 import fr.fonkisoft.distogcal.model.MatchedEvent;
 import fr.fonkisoft.distogcal.oauth.OAuthManager;
 import fr.fonkisoft.distogcal.utils.LocationNormalizer;
@@ -33,12 +32,12 @@ public class CalendarManager {
     private static final String SOURCE_LINE = "\n\nSource : https://distorama.neocities.org/\n";
     private static final ZoneId ZONE = ZoneId.of("Europe/Paris");
     
-    private Calendar calendar;
-    private OAuthManager oauthManager;
+    private final Calendar calendar;
+    private final OAuthManager oauthManager;
 
-    public CalendarManager(OAuthManager oauthManager) {
-        calendar = createCalendarService();
+    public CalendarManager(OAuthManager oauthManager) throws IOException {
         this.oauthManager = oauthManager;
+        this.calendar = createCalendarService(oauthManager.getCredential());
     }
     
     /**
@@ -88,10 +87,12 @@ public class CalendarManager {
             if (event.getGcalEventId() != null && !event.getGcalEventId().isEmpty()) {
                 // Update existing
                 gcalEvent.setId(event.getGcalEventId());
-                calendar.events().update(calendarId, event.getGcalEventId(), gcalEvent).execute();
+                final Event toUpdate = gcalEvent;
+                call(() -> calendar.events().update(calendarId, toUpdate.getId(), toUpdate).execute());
             } else {
                 // Create new
-                gcalEvent = calendar.events().insert(calendarId, gcalEvent).execute();
+                final Event toInsert = gcalEvent;
+                gcalEvent = call(() -> calendar.events().insert(calendarId, toInsert).execute());
                 event.setGcalEventId(gcalEvent.getId());
             }
             count++;
@@ -106,7 +107,7 @@ public class CalendarManager {
         long timeMin = start.atStartOfDay().atZone(ZoneOffset.systemDefault()).toEpochSecond() * 1000;
         long timeMax = end.atTime(23, 59, 59).atZone(ZoneOffset.systemDefault()).toEpochSecond() * 1000;
 
-        return authenticationWraper(() -> {
+        return call(() -> {
             Events gcalEvents = calendar.events().list(calendarId)
                     .setTimeMin(new DateTime(timeMin))
                     .setTimeMax(new DateTime(timeMax))
@@ -123,31 +124,25 @@ public class CalendarManager {
         T get() throws IOException;
     }
     
-    private <T> T authenticationWraper(GCallable<T> callback) throws IOException {
+    /**
+     * Run a Calendar call. The {@link com.google.api.client.auth.oauth2.Credential} already refreshes
+     * the access token by itself; the only case left is a refresh token rejected by Google
+     * (revoked, expired, invalid_grant): the user must authenticate again, then the call is retried once.
+     */
+    private <T> T call(GCallable<T> callback) throws IOException {
         try {
             return callback.get();
         }
+        catch (TokenResponseException e) {
+            // The token endpoint refused the refresh token
+        }
         catch (GoogleJsonResponseException e) {
-            if (e.getStatusCode() == 401) {
-                // Refresh token
-                try {
-                    oauthManager.refreshToken();
-                }
-                catch (TokenResponseException e1) {
-                    if (e1.getStatusCode() == 401) {
-                        oauthManager.performAuth();
-                    }
-                    else {
-                        throw e1;
-                    }
-                }
-                calendar = createCalendarService();
-                return callback.get();
-            }
-            else {
+            if (e.getStatusCode() != 401) {
                 throw e;
             }
         }
+        oauthManager.reauthenticate();
+        return callback.get();
     }
 
     /**
@@ -183,12 +178,9 @@ public class CalendarManager {
     }
     
     /**
-     * Create a Google Calendar service with the given access token.
-     * @return 
+     * Create a Google Calendar service authorized (and auto-refreshed) by the given credential.
      */
-    private Calendar createCalendarService() {
-        String accessToken = ConfigManager.get().getAuthent().getAccessToken();
-        HttpRequestInitializer credential = (request) -> request.getHeaders().setAuthorization("Bearer " + accessToken);
+    private static Calendar createCalendarService(HttpRequestInitializer credential) {
         try {
             return new Calendar.Builder(
                     GoogleNetHttpTransport.newTrustedTransport(),
@@ -202,6 +194,6 @@ public class CalendarManager {
     }
 
     public List<CalendarListEntry> getCalendarList() throws IOException {
-        return calendar.calendarList().list().execute().getItems();
+        return call(() -> calendar.calendarList().list().execute().getItems());
     }
 }
