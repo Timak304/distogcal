@@ -3,37 +3,43 @@
 <?import javafx.geometry.Insets?>
 <?import javafx.scene.control.*?>
 <?import javafx.scene.layout.*?>
-<?import javafx.scene.text.Font?>
 
-<BorderPane xmlns:fx="http://javafx.com/fxml" fx:controller="fr.fonkisoft.distogcal.ui.EventController">
+<BorderPane xmlns:fx="http://javafx.com/fxml" fx:controller="fr.fonkisoft.distogcal.ui.EventController"
+            styleClass="app-root">
     <padding>
-        <Insets top="10" right="10" bottom="10" left="10"/>
+        <Insets top="16" right="16" bottom="12" left="16"/>
     </padding>
 
     <top>
-        <VBox spacing="8">
-            <HBox spacing="10" alignment="CENTER_LEFT">
-                <Label text="DistoGCal" style="-fx-font-size: 20px; -fx-font-weight: bold;"/>
-                <Label fx:id="statusLabel" text="Not connected" style="-fx-text-fill: gray;"/>
+        <VBox spacing="6">
+            <padding>
+                <Insets bottom="12"/>
+            </padding>
+            <HBox spacing="12" alignment="CENTER_LEFT">
+                <Label text="DistoGCal" styleClass="app-title"/>
+                <Label fx:id="statusLabel" text="Not connected" styleClass="status-badge"/>
                 <HBox HBox.hgrow="ALWAYS"/>
-                <Button fx:id="syncButton" text="Sync Selected" onAction="#onSync" disable="true"/>
+                <Button fx:id="syncButton" text="Sync Selected" onAction="#onSync" disable="true" styleClass="primary"/>
                 <Button fx:id="refreshButton" text="Refresh" onAction="#onRefresh" disable="true"/>
                 <Button fx:id="logoutButton" text="Logout" onAction="#onLogout" visible="false"/>
                 <Button fx:id="calendarButton" text="Choose Calendar" onAction="#onChooseCalendar" visible="false"/>
             </HBox>
-            <Label fx:id="calendarLabel" text="" style="-fx-text-fill: gray; -fx-font-size: 12px;"/>
+            <Label fx:id="calendarLabel" text="" styleClass="muted"/>
         </VBox>
     </top>
 
     <center>
         <ScrollPane fitToWidth="true">
-            <VBox fx:id="eventsContainer" spacing="10"/>
+            <VBox fx:id="eventsContainer" spacing="10" styleClass="events-container"/>
         </ScrollPane>
     </center>
 
     <bottom>
         <Label fx:id="infoLabel" text="Welcome! Please connect your Google account to get started."
-               style="-fx-text-fill: gray; -fx-font-size: 12px;"
-               wrapText="true"/>
+               styleClass="muted" wrapText="true">
+            <padding>
+                <Insets top="10"/>
+            </padding>
+        </Label>
     </bottom>
 </BorderPane>

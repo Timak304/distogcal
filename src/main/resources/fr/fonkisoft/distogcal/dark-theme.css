@@ -1,0 +1,395 @@
+/* ==========================================================================
+   DistoGCal - dark theme
+   Palette is defined once on .root, everything below reuses it.
+   ========================================================================== */
+
+.root {
+    -bg: #14161b;
+    -surface: #1c1f26;
+    -surface-hover: #242832;
+    -surface-raised: #2a2e39;
+    -border: #2f343f;
+    -text: #e7e9ee;
+    -muted: #8d95a5;
+    -accent: #7c9cff;
+    -accent-hover: #96b0ff;
+    -accent-text: #0e1220;
+    -success: #3ecf8e;
+    -danger: #f26b6b;
+    -info: #7c9cff;
+
+    /* Modena base colors: derives the dark look of every standard control */
+    -fx-base: #232730;
+    -fx-background: -bg;
+    -fx-control-inner-background: -surface;
+    -fx-control-inner-background-alt: -surface;
+    -fx-accent: -accent;
+    -fx-focus-color: -accent;
+    -fx-faint-focus-color: transparent;
+    -fx-text-base-color: -text;
+    -fx-text-background-color: -text;
+    -fx-text-inner-color: -text;
+    -fx-prompt-text-fill: -muted;
+    -fx-selection-bar: -accent;
+    -fx-selection-bar-text: -accent-text;
+
+    -fx-font-family: "Segoe UI", "Inter", "System";
+    -fx-font-size: 13px;
+    -fx-background-color: -bg;
+}
+
+.label {
+    -fx-text-fill: -text;
+}
+
+/* --- Main window --------------------------------------------------------- */
+
+.app-root {
+    -fx-background-color: -bg;
+}
+
+.app-title {
+    -fx-font-size: 22px;
+    -fx-font-weight: bold;
+    -fx-text-fill: -text;
+}
+
+.muted {
+    -fx-text-fill: -muted;
+    -fx-font-size: 12px;
+}
+
+.status-badge {
+    -fx-padding: 3 10 3 10;
+    -fx-background-radius: 20;
+    -fx-background-color: -surface-raised;
+    -fx-text-fill: -muted;
+    -fx-font-size: 11px;
+    -fx-font-weight: bold;
+}
+
+.status-badge.connected {
+    -fx-background-color: rgba(62, 207, 142, 0.16);
+    -fx-text-fill: -success;
+}
+
+.status-badge.error {
+    -fx-background-color: rgba(242, 107, 107, 0.16);
+    -fx-text-fill: -danger;
+}
+
+/* --- Buttons ------------------------------------------------------------- */
+
+.button {
+    -fx-background-color: -surface-raised;
+    -fx-background-radius: 8;
+    -fx-border-color: -border;
+    -fx-border-radius: 8;
+    -fx-text-fill: -text;
+    -fx-padding: 7 16 7 16;
+    -fx-cursor: hand;
+}
+
+.button:hover {
+    -fx-background-color: #343947;
+}
+
+.button:pressed {
+    -fx-background-color: #3b4152;
+}
+
+.button:focused {
+    -fx-background-color: -surface-raised;
+    -fx-border-color: -accent;
+}
+
+.button:disabled {
+    -fx-opacity: 0.45;
+}
+
+.button.primary {
+    -fx-background-color: -accent;
+    -fx-border-color: transparent;
+    -fx-text-fill: -accent-text;
+    -fx-font-weight: bold;
+}
+
+.button.primary:hover {
+    -fx-background-color: -accent-hover;
+}
+
+.button.primary:disabled {
+    -fx-opacity: 0.4;
+}
+
+/* --- Event list ---------------------------------------------------------- */
+
+.scroll-pane {
+    -fx-background-color: transparent;
+    -fx-padding: 0;
+}
+
+.scroll-pane > .viewport {
+    -fx-background-color: transparent;
+}
+
+.scroll-pane > .corner {
+    -fx-background-color: transparent;
+}
+
+.events-container {
+    -fx-background-color: transparent;
+    -fx-padding: 4 8 4 0;
+}
+
+.day-box {
+    -fx-background-color: -surface;
+    -fx-background-radius: 12;
+    -fx-border-color: -border;
+    -fx-border-radius: 12;
+    -fx-padding: 10 12 8 12;
+}
+
+.day-title {
+    -fx-font-size: 16px;
+    -fx-font-weight: bold;
+    -fx-text-fill: -text;
+    -fx-padding: 2 0 6 0;
+}
+
+.event-row {
+    -fx-background-radius: 8;
+    -fx-padding: 6 8 6 8;
+    -fx-border-color: transparent transparent -border transparent;
+    -fx-border-width: 0 0 1 0;
+}
+
+.event-row.new {
+    -fx-background-color: rgba(62, 207, 142, 0.12);
+}
+
+.event-row.changed {
+    -fx-background-color: rgba(124, 156, 255, 0.14);
+}
+
+.event-row.deleted {
+    -fx-background-color: rgba(242, 107, 107, 0.14);
+}
+
+.event-desc {
+    -fx-text-fill: -text;
+}
+
+.event-details {
+    -fx-text-fill: -muted;
+    -fx-font-size: 11px;
+}
+
+.state-chip {
+    -fx-font-size: 10px;
+    -fx-font-weight: bold;
+    -fx-text-fill: -muted;
+}
+
+.event-row.new .state-chip {
+    -fx-text-fill: -success;
+}
+
+.event-row.changed .state-chip {
+    -fx-text-fill: -info;
+}
+
+.event-row.deleted .state-chip {
+    -fx-text-fill: -danger;
+}
+
+/* --- Check box ----------------------------------------------------------- */
+
+.check-box > .box {
+    -fx-background-color: -surface-raised;
+    -fx-background-radius: 5;
+    -fx-border-color: #454b5b;
+    -fx-border-radius: 5;
+    -fx-padding: 3;
+}
+
+.check-box:hover > .box {
+    -fx-border-color: -accent;
+}
+
+.check-box:selected > .box {
+    -fx-background-color: -accent;
+    -fx-border-color: -accent;
+}
+
+.check-box:selected > .box > .mark {
+    -fx-background-color: -accent-text;
+}
+
+/* --- Inputs -------------------------------------------------------------- */
+
+.text-field, .text-area, .choice-box, .combo-box-base {
+    -fx-background-color: -surface;
+    -fx-background-radius: 8;
+    -fx-border-color: -border;
+    -fx-border-radius: 8;
+    -fx-text-fill: -text;
+}
+
+.text-field, .text-area {
+    -fx-padding: 7 10 7 10;
+}
+
+.text-field:focused, .text-area:focused {
+    -fx-border-color: -accent;
+}
+
+.text-area .content {
+    -fx-background-color: -surface;
+    -fx-background-radius: 8;
+}
+
+/* --- Scroll bars --------------------------------------------------------- */
+
+.scroll-bar {
+    -fx-background-color: transparent;
+    -fx-padding: 2;
+}
+
+.scroll-bar > .track,
+.scroll-bar > .track-background,
+.scroll-bar > .increment-button,
+.scroll-bar > .decrement-button {
+    -fx-background-color: transparent;
+    -fx-border-color: transparent;
+    -fx-padding: 0;
+}
+
+.scroll-bar > .increment-button > .increment-arrow,
+.scroll-bar > .decrement-button > .decrement-arrow {
+    -fx-shape: " ";
+    -fx-padding: 0;
+}
+
+.scroll-bar:vertical > .thumb,
+.scroll-bar:horizontal > .thumb {
+    -fx-background-color: #3a4050;
+    -fx-background-radius: 6;
+    -fx-background-insets: 0;
+}
+
+.scroll-bar > .thumb:hover {
+    -fx-background-color: #4b5266;
+}
+
+/* --- Tooltip ------------------------------------------------------------- */
+
+.tooltip {
+    -fx-background-color: -surface-raised;
+    -fx-background-radius: 8;
+    -fx-border-color: -border;
+    -fx-border-radius: 8;
+    -fx-text-fill: -text;
+    -fx-font-size: 12px;
+    -fx-padding: 8 10 8 10;
+}
+
+/* --- Dialogs ------------------------------------------------------------- */
+
+.dialog-pane {
+    -fx-background-color: -surface;
+    -fx-border-color: -border;
+}
+
+.dialog-pane > .content.label,
+.dialog-pane > .content {
+    -fx-text-fill: -text;
+}
+
+.dialog-pane > .header-panel {
+    -fx-background-color: -surface-raised;
+}
+
+.dialog-pane > .header-panel .label {
+    -fx-text-fill: -text;
+    -fx-font-size: 14px;
+    -fx-font-weight: bold;
+}
+
+.dialog-pane > .button-bar > .container {
+    -fx-background-color: -surface;
+}
+
+.dialog-pane:header .header-panel {
+    -fx-padding: 14;
+}
+
+.dialog-pane .graphic-container .image-view {
+    -fx-opacity: 0.9;
+}
+
+.titled-pane {
+    -fx-text-fill: -text;
+}
+
+.titled-pane > .title {
+    -fx-background-color: -surface-raised;
+    -fx-background-radius: 8;
+}
+
+.titled-pane > .content {
+    -fx-background-color: -surface;
+    -fx-border-color: -border;
+}
+
+/* --- Progress ------------------------------------------------------------ */
+
+.progress-bar > .track {
+    -fx-background-color: -surface-raised;
+    -fx-background-radius: 4;
+    -fx-background-insets: 0;
+}
+
+.progress-bar > .bar {
+    -fx-background-color: -accent;
+    -fx-background-radius: 4;
+    -fx-background-insets: 0;
+    -fx-padding: 3;
+}
+
+.progress-bar {
+    -fx-indeterminate-bar-escape: true;
+    -fx-indeterminate-bar-flip: true;
+    -fx-indeterminate-bar-length: 60;
+    -fx-pref-height: 6;
+}
+
+/* --- Splash screen ------------------------------------------------------- */
+
+.splash-root {
+    -fx-background-color: transparent;
+}
+
+.splash-card {
+    -fx-background-color: linear-gradient(to bottom, #1f232d, #171a21);
+    -fx-background-radius: 18;
+    -fx-border-color: -border;
+    -fx-border-radius: 18;
+    -fx-effect: dropshadow(gaussian, rgba(0, 0, 0, 0.65), 28, 0.15, 0, 8);
+}
+
+.splash-title {
+    -fx-font-size: 26px;
+    -fx-font-weight: bold;
+    -fx-text-fill: -text;
+}
+
+.splash-subtitle {
+    -fx-font-size: 12px;
+    -fx-text-fill: -muted;
+}
+
+.splash-status {
+    -fx-font-size: 13px;
+    -fx-text-fill: -muted;
+}

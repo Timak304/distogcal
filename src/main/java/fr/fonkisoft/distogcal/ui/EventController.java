@@ -1,7 +1,6 @@
 package fr.fonkisoft.distogcal.ui;
 
 import java.time.Instant;
-import java.time.LocalDate;
 import java.time.YearMonth;
 import java.util.ArrayList;
 import java.util.List;
@@ -15,17 +14,16 @@ import fr.fonkisoft.distogcal.distorama.DistoramaFetcher;
 import fr.fonkisoft.distogcal.distorama.EventMatcher;
 import fr.fonkisoft.distogcal.model.DayGroup;
 import fr.fonkisoft.distogcal.model.MatchedEvent;
+import javafx.concurrent.Task;
 import javafx.fxml.FXML;
-import javafx.geometry.Insets;
 import javafx.scene.control.Button;
 import javafx.scene.control.CheckBox;
 import javafx.scene.control.Label;
 import javafx.scene.control.Tooltip;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
+import javafx.scene.layout.Region;
 import javafx.scene.layout.VBox;
-import javafx.scene.text.Font;
-import javafx.scene.text.FontWeight;
 
 /**
  * Controller for the main event view.
@@ -55,9 +53,15 @@ public class EventController {
     private List<DayGroup> currentGroups;
     List<DistoDate> currentDistoState;
     private DistoramaFetcher distoramaFetcher;
+    /** True while the user is connected to a calendar (buttons are usable). */
+    private boolean connected;
+
+    /** Result of a load: the Distorama state and its comparison with Google Calendar. */
+    public record LoadResult(List<DistoDate> distoState, List<DayGroup> groups) {
+    }
 
     /**
-     * Initialize the controller.
+     * Initialize the controller. Events are not loaded here: see {@link #createLoadTask()}.
      */
     public void init(EventMatcher eventMatcher,
                      CalendarManager calendarManager,
@@ -66,17 +70,16 @@ public class EventController {
         this.calendarManager = calendarManager;
         this.distoramaFetcher = new DistoramaFetcher();
         setCalendar(calendarId, calendarName);
-        loadEvents();
     }
 
     /**
-     * Set the authenticated calendar ID and start loading events.
+     * Set the authenticated calendar.
      */
     public void setCalendar(String calendarId, String calendarName) {
         this.calendarId = calendarId;
+        this.connected = true;
         calendarLabel.setText(calendarName != null ? "Calendar: " + calendarName : "");
-        statusLabel.setText("Connected");
-        statusLabel.setStyle("-fx-text-fill: green;");
+        setStatus("Connected", "connected");
         syncButton.setDisable(false);
         refreshButton.setDisable(false);
         logoutButton.setVisible(true);
@@ -84,49 +87,96 @@ public class EventController {
     }
 
     /**
-     * Load events from Distorama and match against GCal.
+     * Create the task that fetches the Distorama events and compares them to Google Calendar.
+     * It runs off the JavaFX thread and reports its steps through its message;
+     * give its result to {@link #showResult(LoadResult)} once it has succeeded.
+     */
+    public Task<LoadResult> createLoadTask() {
+        return new Task<>() {
+            @Override
+            protected LoadResult call() throws Exception {
+                updateMessage("Fetching Distorama events...");
+                List<DistoDate> distoState = distoramaFetcher.fetch();
+
+                List<Event> gcalEvents = null;
+                if (calendarId != null) {
+                    updateMessage("Reading Google Calendar events...");
+                    YearMonth currentMonth = YearMonth.now();
+                    gcalEvents = calendarManager.fetchMonthEvents(
+                            calendarId, currentMonth.atDay(1), currentMonth.atEndOfMonth());
+                }
+
+                updateMessage("Comparing events...");
+                List<DistoDate> prevState = ConfigManager.get().getDistorama().getState();
+                return new LoadResult(distoState, eventMatcher.matchEvents(distoState, gcalEvents, prevState));
+            }
+        };
+    }
+
+    /**
+     * Display the result of a load task.
+     */
+    public void showResult(LoadResult result) {
+        currentDistoState = result.distoState();
+        currentGroups = result.groups();
+
+        eventsContainer.getChildren().clear();
+        for (DayGroup group : currentGroups) {
+            buildDayGroup(group);
+        }
+
+        if (currentGroups.isEmpty()) {
+            infoLabel.setText("No events found for this month.");
+        } else {
+            infoLabel.setText(currentGroups.size() + " day(s) loaded.");
+        }
+    }
+
+    /**
+     * Reload the events in the background, keeping the window responsive.
      */
     private void loadEvents() {
-        eventsContainer.getChildren().clear();
+        setBusy(true);
+        infoLabel.setText("Loading events...");
 
-        try {
-            // Fetch current distorama events
-            currentDistoState = distoramaFetcher.fetch();
+        Task<LoadResult> task = createLoadTask();
+        task.messageProperty().addListener((_, _, message) -> infoLabel.setText(message));
+        task.setOnSucceeded(_ -> {
+            showResult(task.getValue());
+            setBusy(false);
+        });
+        task.setOnFailed(_ -> {
+            setBusy(false);
+            handleError("Could not load the events", task.getException());
+        });
+        Ui.runInBackground(task);
+    }
 
-            // Get current month range
-            YearMonth currentMonth = java.time.YearMonth.now();
-            LocalDate monthStart = currentMonth.atDay(1);
-            LocalDate monthEnd = currentMonth.atEndOfMonth();
+    /** Disable the actions while a background operation is running. */
+    private void setBusy(boolean busy) {
+        boolean disabled = busy || !connected;
+        syncButton.setDisable(disabled);
+        refreshButton.setDisable(disabled);
+    }
 
-            // Fetch GCal events for the month
-            List<Event> gcalEvents = null;
-            if (calendarId != null) {
-                gcalEvents = calendarManager.fetchMonthEvents(calendarId, monthStart, monthEnd);
-            }
-
-            // Load previous state for comparison
-            List<DistoDate> prevState = ConfigManager.get().getDistorama().getState();
-
-            // Match events
-            currentGroups = eventMatcher.matchEvents(currentDistoState, gcalEvents, prevState);
-
-            // Build UI
-            for (DayGroup group : currentGroups) {
-                buildDayGroup(group);
-            }
-
-            if (currentGroups.isEmpty()) {
-                infoLabel.setText("No events found for this month.");
-            } else {
-                infoLabel.setText(currentGroups.size() + " day(s) loaded.");
-            }
-
-        } catch (Exception e) {
-            e.printStackTrace();
-            infoLabel.setText("Error loading events: " + e.getMessage());
-            statusLabel.setText("Error");
-            statusLabel.setStyle("-fx-text-fill: red;");
+    /**
+     * Update the status badge: the style class is one of the badge states of the stylesheet.
+     */
+    private void setStatus(String text, String styleClass) {
+        statusLabel.setText(text);
+        statusLabel.getStyleClass().removeAll("connected", "error");
+        if (styleClass != null) {
+            statusLabel.getStyleClass().add(styleClass);
         }
+    }
+
+    /**
+     * Show an error: status badge, info line and a dialog.
+     */
+    public void handleError(String header, Throwable error) {
+        setStatus("Error", "error");
+        infoLabel.setText(header + ": " + (error.getMessage() != null ? error.getMessage() : error.getClass().getSimpleName()));
+        ErrorDialog.show(statusLabel.getScene().getWindow(), header, error);
     }
 
     /**
@@ -134,12 +184,11 @@ public class EventController {
      */
     private void buildDayGroup(DayGroup group) {
         VBox dayBox = new VBox(4);
-        dayBox.setPadding(new Insets(5, 0, 5, 0));
+        dayBox.getStyleClass().add("day-box");
 
         // Day title
         Label titleLabel = new Label(group.getTitle());
-        titleLabel.setFont(Font.font("SansSerif", FontWeight.BOLD, 16));
-        titleLabel.setStyle("-fx-padding: 5 0 5 0;");
+        titleLabel.getStyleClass().add("day-title");
         dayBox.getChildren().add(titleLabel);
 
         // Events
@@ -156,19 +205,15 @@ public class EventController {
      */
     private HBox buildEventRow(MatchedEvent event) {
         HBox eventBox = new HBox(10);
-        eventBox.setPadding(new Insets(3, 5, 3, 10));
-
-        // Background color based on state
-        String bgColor;
+        eventBox.getStyleClass().add("event-row");
+        // Row color is given by the state (see the stylesheet)
         switch (event.getState()) {
-            case NEW -> bgColor = "#d4edda";
-            case CHANGED -> bgColor = "#cce5ff";
-            case DELETED -> bgColor = "#f8d7da";
-            default -> bgColor = "transparent";
+            case NEW -> eventBox.getStyleClass().add("new");
+            case CHANGED -> eventBox.getStyleClass().add("changed");
+            case DELETED -> eventBox.getStyleClass().add("deleted");
+            default -> { }
         }
-        // Gray bottom border between rows
-        eventBox.setStyle("-fx-background-color: " + bgColor + "; -fx-border-color: #ddd; -fx-border-width: 0 0 1 0;");
-        
+
         // Checkbox
         CheckBox cb = new CheckBox();
         cb.setSelected(event.isSelected());
@@ -180,7 +225,8 @@ public class EventController {
 
         // State indicator
         Label stateLabel = new Label(event.getState().toString());
-        stateLabel.setStyle("-fx-font-size: 10px; -fx-text-fill: gray;");
+        stateLabel.getStyleClass().add("state-chip");
+        stateLabel.setMinWidth(Region.USE_PREF_SIZE);
 
         eventBox.getChildren().addAll(cb, previousBox, currentBox, gcalBox, stateLabel);
 
@@ -188,24 +234,25 @@ public class EventController {
     }
     
     private VBox createEventCell(String desc, String fullDetails) {
+        // The three cells (previous / current / Google Calendar) share the row width equally
         VBox eventBox = new VBox();
+        eventBox.setMinWidth(0);
+        eventBox.setPrefWidth(300);
+        HBox.setHgrow(eventBox, Priority.ALWAYS);
         Label descLabel = new Label(desc);
+        descLabel.getStyleClass().add("event-desc");
         descLabel.setWrapText(true);
-        descLabel.setPrefWidth(400);
         String details = fullDetails;
         if (fullDetails != null && fullDetails.length() > 500) {
             details = fullDetails.substring(0, 500) + "...";
         }
         Label detailsLabel = new Label(details);
         detailsLabel.setWrapText(true);
-        detailsLabel.setPrefWidth(400);
-        detailsLabel.setStyle("-fx-font-size: 11px; -fx-text-fill: gray;");
+        detailsLabel.getStyleClass().add("event-details");
         if (fullDetails != null && fullDetails.length() > 500) {
             detailsLabel.setTooltip(new Tooltip(fullDetails));
         }
         eventBox.getChildren().addAll(descLabel, detailsLabel);
-        HBox.setHgrow(descLabel, Priority.ALWAYS);
-        HBox.setHgrow(detailsLabel, Priority.ALWAYS);
         return eventBox;
     }
 
@@ -219,28 +266,35 @@ public class EventController {
             return;
         }
 
-        try {
-            // Collect selected events
-            List<MatchedEvent> selected = new ArrayList<>();
-            for (DayGroup group : currentGroups) {
-                for (MatchedEvent event : group.getEvents()) {
-                    if (event.isSelected()) {
-                        selected.add(event);
-                    }
+        // Collect selected events
+        List<MatchedEvent> selected = new ArrayList<>();
+        for (DayGroup group : currentGroups) {
+            for (MatchedEvent event : group.getEvents()) {
+                if (event.isSelected()) {
+                    selected.add(event);
                 }
             }
-
-            // Sync
-            int count = calendarManager.sync(calendarId, selected);
-
-            infoLabel.setText("Synced " + count + " event(s) to Google Calendar.");
-
-            // Save state
-            saveState();
-
-        } catch (Exception e) {
-            handleSyncError(e);
         }
+
+        // Sync in the background
+        setBusy(true);
+        infoLabel.setText("Syncing " + selected.size() + " event(s)...");
+        Task<Integer> task = new Task<>() {
+            @Override
+            protected Integer call() throws Exception {
+                return calendarManager.sync(calendarId, selected);
+            }
+        };
+        task.setOnSucceeded(_ -> {
+            infoLabel.setText("Synced " + task.getValue() + " event(s) to Google Calendar.");
+            saveState();
+            setBusy(false);
+        });
+        task.setOnFailed(_ -> {
+            setBusy(false);
+            handleError("Could not sync the events", task.getException());
+        });
+        Ui.runInBackground(task);
     }
 
     /**
@@ -260,8 +314,8 @@ public class EventController {
         ConfigManager.get().getAuthent().setAccessToken(null);
         ConfigManager.get().getAuthent().setRefreshToken(null);
         ConfigManager.save();
-        statusLabel.setText("Not connected");
-        statusLabel.setStyle("-fx-text-fill: gray;");
+        connected = false;
+        setStatus("Not connected", null);
         syncButton.setDisable(true);
         refreshButton.setDisable(true);
         logoutButton.setVisible(false);
@@ -279,20 +333,6 @@ public class EventController {
         ConfigManager.get().getDistorama().setModifiedDate(distoramaFetcher.getLastModified());
         ConfigManager.get().getDistorama().setState(currentDistoState);
         ConfigManager.save();
-    }
-
-    /**
-     * Handle sync errors.
-     */
-    private void handleSyncError(Exception e) {
-        String msg = e.getMessage();
-        if (msg != null && msg.contains("401")) {
-            infoLabel.setText("Authentication error. Please re-authenticate.");
-            statusLabel.setText("Auth error");
-            statusLabel.setStyle("-fx-text-fill: red;");
-        } else {
-            infoLabel.setText("Error: " + (msg != null ? msg : "Unknown error"));
-        }
     }
 
     @FXML
